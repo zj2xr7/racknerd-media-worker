@@ -356,11 +356,38 @@ input:focus, select:focus, textarea:focus {
 
 .search-bar {
   display: grid;
-  grid-template-columns: 1fr 160px 105px auto auto;
+  grid-template-columns: 1fr 140px 175px auto auto;
   gap: 10px;
+  align-items: center;
 }
 
-@media (max-width: 900px) {
+.page-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.page-range input {
+  width: 52px;
+  padding: 4px 6px;
+  text-align: center;
+  border: 1px solid transparent;
+  background: #0d1525;
+}
+
+.sort-select {
+  width: auto;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+@media (max-width: 960px) {
   .search-bar {
     grid-template-columns: 1fr;
   }

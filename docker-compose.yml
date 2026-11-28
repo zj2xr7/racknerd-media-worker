@@ -1,32 +1,35 @@
 services:
   aria2:
-    image: alpine:3.20
+    build:
+      context: .
+      dockerfile: Dockerfile.aria2
     container_name: media-aria2
     restart: unless-stopped
-    command: >
-      sh -c "apk add --no-cache aria2 &&
-      exec aria2c
-      --enable-rpc=true
-      --rpc-listen-all=true
-      --rpc-listen-port=6800
-      --rpc-secret=$${ARIA2_RPC_SECRET}
-      --dir=/data/downloads
-      --listen-port=51413
-      --dht-listen-port=51413
-      --file-allocation=none
-      --disk-cache=32M
-      --max-concurrent-downloads=1
-      --seed-time=0
-      --seed-ratio=0.0
-      --bt-save-metadata=false
-      --bt-remove-unselected-file=true
-      --enable-dht=true
-      --enable-dht6=false
-      --enable-peer-exchange=true
-      --bt-max-peers=55
-      --allow-overwrite=true
-      --auto-file-renaming=false
-      --log-level=warn"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        exec aria2c
+        --enable-rpc=true
+        --rpc-listen-all=true
+        --rpc-listen-port=6800
+        --rpc-secret="$${ARIA2_RPC_SECRET}"
+        --dir=/data/downloads
+        --listen-port=51413
+        --dht-listen-port=51413
+        --file-allocation=none
+        --disk-cache=32M
+        --max-concurrent-downloads=1
+        --seed-time=0
+        --seed-ratio=0.0
+        --bt-save-metadata=false
+        --bt-remove-unselected-file=true
+        --enable-dht=true
+        --enable-dht6=false
+        --enable-peer-exchange=true
+        --bt-max-peers=55
+        --allow-overwrite=true
+        --auto-file-renaming=false
+        --log-level=warn
     env_file:
       - .env
     ports:

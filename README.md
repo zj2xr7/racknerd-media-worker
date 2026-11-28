@@ -257,6 +257,11 @@ server {
     ssl_certificate_key /etc/nginx/certs/media.privkey.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
 
+    # 直接丢弃公网漏洞扫描器对隐藏文件/敏感路径的探测，减少无效日志
+    location ~* /\.(env|git|vscode|docker|svn)|(\.php$|^/(graphql|actuator|telescope|ecp|wp-)) {
+        return 444;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;

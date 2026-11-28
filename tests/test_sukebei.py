@@ -89,3 +89,35 @@ def test_parse_rss_xml_ranks_disk_fit_and_chinese_sub() -> None:
     # Last choice: 19.5 GiB exceeds 16.5 GiB disk limit
     assert candidates[2].info_hash == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     assert candidates[2].fits_disk_limit is False
+
+
+def test_parse_rss_xml_with_sukebei_namespace_uri() -> None:
+    """Sukebei RSS uses xmlns:nyaa='https://sukebei.nyaa.si/xmlns/nyaa'."""
+    sukebei_rss = """<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:nyaa="https://sukebei.nyaa.si/xmlns/nyaa" version="2.0">
+  <channel>
+    <item>
+      <title>+++ [FHD] SNIS-960 Sample Release</title>
+      <link>https://sukebei.nyaa.si/download/9999.torrent</link>
+      <nyaa:seeders>14</nyaa:seeders>
+      <nyaa:leechers>3</nyaa:leechers>
+      <nyaa:size>5.2 GiB</nyaa:size>
+      <nyaa:infoHash>1234567890abcdef1234567890abcdef12345678</nyaa:infoHash>
+    </item>
+  </channel>
+</rss>
+"""
+    candidates = parse_rss_xml(
+        sukebei_rss,
+        code="SNIS-960",
+        uploader="offkab",
+        max_size_bytes=int(15.2 * 1024 ** 3),
+    )
+    assert len(candidates) == 1
+    c = candidates[0]
+    assert c.size_text == "5.2 GiB"
+    assert c.size_bytes == int(5.2 * 1024 ** 3)
+    assert c.seeders == 14
+    assert c.leechers == 3
+    assert c.fits_disk_limit is True
+    assert c.info_hash == "1234567890abcdef1234567890abcdef12345678"

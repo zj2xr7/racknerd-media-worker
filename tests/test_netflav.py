@@ -52,6 +52,45 @@ def test_extract_works_from_next_data_html() -> None:
     assert works[0].source_url == "https://netflav.com/video?id=vid123"
 
 
+def test_extract_prefers_primary_docs_over_sidebar_and_keeps_order() -> None:
+    next_data = {
+        "props": {
+            "pageProps": {
+                "recommended": [
+                    {"videoId": "old99", "code": "OLD-999", "sourceDate": "2017-01-01"}
+                ],
+                "initialState": {
+                    "actress": {
+                        "docs": [
+                            {
+                                "videoId": "v1",
+                                "code": "MIDV-900",
+                                "sourceDate": "2025-11-01",
+                                "preview": "https://cdn.example.com/midv900_full.jpg",
+                                "preview_hp": "https://cdn.example.com/midv900_hp.jpg",
+                            },
+                            {
+                                "videoId": "v2",
+                                "code": "MIDV-850",
+                                "sourceDate": "2025-10-01",
+                                "preview": "https://cdn.example.com/midv850_full.jpg",
+                            },
+                        ]
+                    }
+                },
+            }
+        }
+    }
+    html = (
+        f'<html><body><script id="__NEXT_DATA__" type="application/json">'
+        f"{json.dumps(next_data)}</script></body></html>"
+    )
+    works = extract_works_from_html(html, actress_name="Actress", source_page=2)
+    assert [w.code for w in works] == ["MIDV-900", "MIDV-850"]
+    assert all(w.source_page == 2 for w in works)
+    assert works[0].cover_url == "https://cdn.example.com/midv900_full.jpg"
+
+
 def test_parse_imported_plain_text_and_json() -> None:
     raw = """
     ssis-001

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from app.auth import require_auth
 from app.models import (
@@ -76,9 +76,10 @@ async def search_actress(
     rt = await db.get_runtime_settings(settings)
     usable_max = disk.max_allowed_task_bytes(rt.min_free_disk_gb, rt.max_torrent_size_gb)
 
+    start_page, end_page = payload.resolved_page_range()
     try:
         actress_name, works = await netflav.search_actress(
-            payload.query, max_pages=payload.max_pages
+            payload.query, start_page=start_page, end_page=end_page
         )
     except SourceBlockedError as exc:
         await db.add_log("WARNING", f"Netflav 抓取受阻: {exc}")
@@ -162,4 +163,30 @@ async def lookup_torrents(
         uploader=uploader,
         max_size_bytes=usable_max,
         prefer_chinese_sub=rt.prefer_chinese_sub,
+    )
+
+
+@router.get("/image-proxy")
+async def image_proxy(
+    request: Request,
+    url: str = Query(..., min_length=8, max_length=2048),
+) -> Response:
+    """Proxy Netflav cover/preview images via VPS with proper Referer to avoid hotlink blocks."""
+    netflav = request.app.state.netflav
+    try:
+        data, content_type = await netflav.fetch_image_bytes(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"拉取图片失败: {exc}"
+        ) from exc
+
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

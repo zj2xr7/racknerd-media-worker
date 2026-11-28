@@ -72,6 +72,18 @@ def build_magnet_uri(info_hash: str, title: str) -> str:
     )
 
 
+def _find_local_text(elem: ET.Element, local_name: str, default: str = "") -> str:
+    """Find child element text by local tag name regardless of XML namespace URI."""
+    target = local_name.lower()
+    for child in elem:
+        tag = child.tag
+        if "}" in tag:
+            tag = tag.rsplit("}", 1)[1]
+        if tag.lower() == target:
+            return (child.text or "").strip()
+    return default
+
+
 def parse_rss_xml(
     xml_text: str,
     code: str,
@@ -94,15 +106,24 @@ def parse_rss_xml(
 
         torrent_url = (item.findtext("link") or "").strip()
         pub_date = (item.findtext("pubDate") or "").strip()
-        seeders = int(item.findtext("nyaa:seeders", default="0", namespaces=NYAA_NS) or 0)
-        leechers = int(item.findtext("nyaa:leechers", default="0", namespaces=NYAA_NS) or 0)
-        size_text = (item.findtext("nyaa:size", default="", namespaces=NYAA_NS) or "").strip()
-        info_hash = (
-            item.findtext("nyaa:infoHash", default="", namespaces=NYAA_NS) or ""
-        ).strip().lower()
+        try:
+            seeders = int(_find_local_text(item, "seeders", "0") or 0)
+        except ValueError:
+            seeders = 0
+        try:
+            leechers = int(_find_local_text(item, "leechers", "0") or 0)
+        except ValueError:
+            leechers = 0
+        size_text = _find_local_text(item, "size", "")
+        info_hash = _find_local_text(item, "infoHash", "").lower()
 
         size_bytes = parse_size_to_bytes(size_text)
-        fits_disk = True if max_size_bytes <= 0 else (0 < size_bytes <= max_size_bytes)
+        # Treat unknown size (0) as allowed during preview; worker still guards real size from aria2
+        fits_disk = (
+            True
+            if (max_size_bytes <= 0 or size_bytes <= 0)
+            else (size_bytes <= max_size_bytes)
+        )
         has_sub = bool(CHINESE_SUB_RE.search(title))
 
         candidates.append(

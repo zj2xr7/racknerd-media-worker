@@ -170,14 +170,35 @@ function getFilteredPreviewWorks() {
   const onlyTorrent = $("flt-has-torrent").checked;
   const onlyFits = $("flt-fits-disk").checked;
   const hideDone = $("flt-hide-done").checked;
+  const sortMode = $("preview-sort") ? $("preview-sort").value : "page";
 
-  return state.previewWorks.filter((w) => {
+  const list = state.previewWorks.filter((w) => {
     if (hideDone && w.already_completed) return false;
     const sel = w.selected_torrent_index !== null ? w.torrents[w.selected_torrent_index] : null;
     if (onlyTorrent && !sel) return false;
     if (onlyFits && sel && !sel.fits_disk_limit) return false;
     return true;
   });
+
+  if (sortMode === "date_desc") {
+    return [...list].sort((a, b) => (b.release_date || "").localeCompare(a.release_date || ""));
+  }
+  if (sortMode === "date_asc") {
+    return [...list].sort((a, b) => (a.release_date || "9999").localeCompare(b.release_date || "9999"));
+  }
+  if (sortMode === "seeders_desc") {
+    return [...list].sort((a, b) => {
+      const sa = a.selected_torrent_index !== null && a.torrents[a.selected_torrent_index] ? a.torrents[a.selected_torrent_index].seeders : -1;
+      const sb = b.selected_torrent_index !== null && b.torrents[b.selected_torrent_index] ? b.torrents[b.selected_torrent_index].seeders : -1;
+      return sb - sa;
+    });
+  }
+  return list;
+}
+
+function buildProxyImageUrl(rawUrl) {
+  if (!rawUrl) return "";
+  return `/api/search/image-proxy?url=${encodeURIComponent(rawUrl)}`;
 }
 
 function renderPreviewTable() {
@@ -206,7 +227,7 @@ function renderPreviewTable() {
       const disabled = !sel ? "disabled" : "";
 
       const thumb = w.cover_url
-        ? `<img class="cover-thumb" src="${escapeHtml(w.cover_url)}" referrerpolicy="no-referrer" alt="${escapeHtml(w.code)}" />`
+        ? `<img class="cover-thumb" src="${escapeHtml(buildProxyImageUrl(w.cover_url))}" loading="lazy" alt="${escapeHtml(w.code)}" />`
         : `<div class="cover-placeholder">无封面</div>`;
 
       let torrentCell = `<span class="badge badge-muted">未找到 offkab 种子</span>`;
@@ -215,23 +236,26 @@ function renderPreviewTable() {
           .map((t, i) => {
             const subTag = t.has_chinese_sub ? "[中字] " : "";
             const limitTag = t.fits_disk_limit ? "" : "[超磁盘上限] ";
+            const sizeDisp = t.size_text || (t.size_bytes > 0 ? formatBytes(t.size_bytes) : "体积未知");
             return `<option value="${i}" ${i === selIdx ? "selected" : ""}>${escapeHtml(
-              `${limitTag}${subTag}${t.title} (${t.size_text || formatBytes(t.size_bytes)}, S:${t.seeders})`
+              `${limitTag}${subTag}${t.title} (${sizeDisp}, S:${t.seeders})`
             )}</option>`;
           })
           .join("");
         torrentCell = `<select class="torrent-select" data-code="${escapeHtml(w.code)}">${opts}</select>`;
       }
 
+      const selSizeDisp = sel ? (sel.size_text || (sel.size_bytes > 0 ? formatBytes(sel.size_bytes) : "体积未知")) : "";
       const sizeCell = sel
         ? `<div><strong class="mono ${sel.fits_disk_limit ? "" : "accent-red"}">${escapeHtml(
-            sel.size_text || formatBytes(sel.size_bytes)
+            selSizeDisp
           )}</strong></div><div class="small muted">做种: ${sel.seeders}</div>${
             sel.fits_disk_limit ? "" : '<span class="badge badge-err">超空间</span>'
           }`
         : `<span class="muted">--</span>`;
 
       const statusBadges = [
+        w.source_page ? `<span class="badge badge-muted">P${w.source_page}</span>` : "",
         w.already_completed ? '<span class="badge badge-ok">已下载</span>' : "",
         w.preview_urls?.length ? `<span class="badge badge-info">${w.preview_urls.length} 张预览图</span>` : "",
       ].join(" ");
@@ -435,18 +459,44 @@ function bindEvents() {
     showToast(`已清理 ${res.removed_items} 项残留，释放 ${formatBytes(res.freed_bytes)}`);
   });
 
+  // Auto-sync page range when pasting a Netflav URL containing ?page=N
+  $("search-query").addEventListener("input", () => {
+    const val = $("search-query").value.trim();
+    if (!val.startsWith("http")) return;
+    try {
+      const u = new URL(val);
+      const p = Number(u.searchParams.get("page"));
+      if (Number.isInteger(p) && p >= 1 && p <= 200) {
+        $("search-page-start").value = p;
+        $("search-page-end").value = p;
+      }
+    } catch {
+      // ignore partial URL
+    }
+  });
+
   // Actress Search
   $("search-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const startPage = Math.max(1, Number($("search-page-start").value) || 1);
+    let endPage = Math.max(startPage, Number($("search-page-end").value) || startPage);
+    if (endPage - startPage + 1 > 20) {
+      endPage = startPage + 19;
+      showToast("单次最多连续抓取 20 页，已自动截断结束页");
+    }
+    $("search-page-start").value = startPage;
+    $("search-page-end").value = endPage;
+
     const btn = $("btn-search");
     btn.disabled = true;
-    btn.textContent = "检索中...";
+    btn.textContent = `抓取第 ${startPage}-${endPage} 页...`;
     try {
       const res = await api("/api/search/actress", {
         method: "POST",
         body: JSON.stringify({
           query: $("search-query").value.trim(),
-          max_pages: Number($("search-pages").value),
+          start_page: startPage,
+          end_page: endPage,
           uploader: $("search-uploader").value.trim(),
           fetch_torrents: true,
         }),
@@ -493,10 +543,24 @@ function bindEvents() {
     }
   });
 
-  // Preview Filters & Selection
-  ["flt-has-torrent", "flt-fits-disk", "flt-hide-done"].forEach((id) => {
+  // Preview Filters, Sort & Image Fallback
+  ["flt-has-torrent", "flt-fits-disk", "flt-hide-done", "preview-sort"].forEach((id) => {
     $(id).addEventListener("change", renderPreviewTable);
   });
+
+  $("preview-tbody").addEventListener(
+    "error",
+    (e) => {
+      const img = e.target;
+      if (img && img.tagName === "IMG" && img.classList.contains("cover-thumb")) {
+        const placeholder = document.createElement("div");
+        placeholder.className = "cover-placeholder";
+        placeholder.textContent = "无预览";
+        img.replaceWith(placeholder);
+      }
+    },
+    true
+  );
 
   $("chk-all-visible").addEventListener("change", (e) => {
     const visible = getFilteredPreviewWorks();

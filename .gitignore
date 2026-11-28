@@ -22,6 +22,7 @@ downloads/
 *.db-shm
 *.log
 *.aria2
+!Dockerfile.aria2
 *.torrent
 
 # OS & Editors

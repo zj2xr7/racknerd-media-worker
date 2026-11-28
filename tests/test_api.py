@@ -125,7 +125,37 @@ async def test_auth_import_enqueue_and_settings_flow(tmp_path: Path) -> None:
             r = await client.delete(f"/api/tasks/{task_id}")
             assert r.status_code == 200
 
-            # Static index.html serves cleanly
+            # Static index.html, favicon, and robots.txt serve cleanly
             r = await client.get("/")
             assert r.status_code == 200
             assert "RackNerd" in r.text
+
+            r = await client.get("/favicon.ico")
+            assert r.status_code == 200
+            assert "svg" in r.headers["content-type"]
+
+            r = await client.get("/robots.txt")
+            assert r.status_code == 200
+            assert "Disallow: /" in r.text
+
+            # Image proxy rejects loopback / private SSRF targets
+            r = await client.get(
+                "/api/search/image-proxy", params={"url": "http://127.0.0.1:8080/api/health"}
+            )
+            assert r.status_code == 400
+
+            # Login brute-force protection returns 429 after repeated failures
+            await client.post("/api/auth/logout")
+            for _ in range(5):
+                r = await client.post(
+                    "/api/auth/login",
+                    json={"password": "bad"},
+                    headers={"X-Real-IP": "203.0.113.99"},
+                )
+                assert r.status_code == 401
+            r = await client.post(
+                "/api/auth/login",
+                json={"password": "secret-password"},
+                headers={"X-Real-IP": "203.0.113.99"},
+            )
+            assert r.status_code == 429

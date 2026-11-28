@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import re
+import socket
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse, urlunparse
@@ -11,6 +13,8 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.models import WorkPreviewItem
+
+MAX_PROXY_IMAGE_BYTES = 10 * 1024 * 1024
 
 CODE_RE = re.compile(
     r"\b(?:FC2-?PPV-?\d{5,8}|[A-Z]{2,6}-\d{2,5})\b", re.IGNORECASE
@@ -54,7 +58,7 @@ def _is_challenge_response(status_code: int, body: str) -> bool:
 
 def _extract_image_list(doc: dict[str, Any]) -> tuple[str, list[str]]:
     cover = ""
-    for key in ("preview_hp", "preview", "cover", "poster", "image", "thumbnail"):
+    for key in ("preview", "preview_hp", "cover", "poster", "image", "thumbnail"):
         val = doc.get(key)
         if isinstance(val, str) and val.startswith("http"):
             cover = val
@@ -130,30 +134,78 @@ def _extract_doc_to_work(
     )
 
 
+def _find_primary_docs_list(payload: Any) -> list[dict[str, Any]] | None:
+    """
+    Locate the primary paginated `docs` list in Netflav __NEXT_DATA__ so we preserve
+    exact Netflav page ordering (newest -> oldest) without mixing in sidebar/recommended items.
+    """
+    if not isinstance(payload, dict):
+        return None
+
+    page_props = payload.get("props", {}).get("pageProps") if isinstance(payload.get("props"), dict) else None
+    search_roots = [page_props, payload]
+
+    for root in search_roots:
+        if not isinstance(root, dict):
+            continue
+        # Direct common paths on Netflav Next.js pages
+        candidates: list[Any] = []
+        for key in ("result", "videos", "data"):
+            node = root.get(key)
+            if isinstance(node, dict) and isinstance(node.get("docs"), list):
+                candidates.append(node["docs"])
+        init_state = root.get("initialState")
+        if isinstance(init_state, dict):
+            for section in ("actress", "search", "video", "censored", "uncensored", "chinese"):
+                sec = init_state.get(section)
+                if isinstance(sec, dict) and isinstance(sec.get("docs"), list):
+                    candidates.append(sec["docs"])
+
+        for lst in candidates:
+            docs = [d for d in lst if isinstance(d, dict) and ("code" in d or "videoId" in d)]
+            if docs:
+                return docs
+    return None
+
+
 def extract_works_from_json_payload(
-    payload: Any, actress_name: str, base_url: str = "https://netflav.com"
+    payload: Any,
+    actress_name: str,
+    base_url: str = "https://netflav.com",
+    source_page: int = 1,
 ) -> list[WorkPreviewItem]:
-    """Recursively discover video work records inside __NEXT_DATA__ or Netflav JSON API responses."""
+    """Discover video work records inside __NEXT_DATA__ or Netflav JSON API responses."""
     collected: dict[str, WorkPreviewItem] = {}
+
+    def _add_doc(node: dict[str, Any]) -> None:
+        work = _extract_doc_to_work(node, actress_name, base_url)
+        if work and work.code:
+            work.source_page = source_page
+            existing = collected.get(work.code)
+            if existing is None:
+                collected[work.code] = work
+            else:
+                if not existing.cover_url and work.cover_url:
+                    existing.cover_url = work.cover_url
+                if work.preview_urls:
+                    existing.preview_urls = list(
+                        dict.fromkeys(existing.preview_urls + work.preview_urls)
+                    )
+                if not existing.source_url and work.source_url:
+                    existing.source_url = work.source_url
+                if not existing.title and work.title:
+                    existing.title = work.title
+
+    primary_docs = _find_primary_docs_list(payload)
+    if primary_docs:
+        for doc in primary_docs:
+            _add_doc(doc)
+        return list(collected.values())
 
     def _walk(node: Any) -> None:
         if isinstance(node, dict):
             if "code" in node or "videoId" in node:
-                work = _extract_doc_to_work(node, actress_name, base_url)
-                if work and work.code:
-                    existing = collected.get(work.code)
-                    if existing is None:
-                        collected[work.code] = work
-                    else:
-                        if not existing.cover_url and work.cover_url:
-                            existing.cover_url = work.cover_url
-                        if work.preview_urls:
-                            merged = list(dict.fromkeys(existing.preview_urls + work.preview_urls))
-                            existing.preview_urls = merged
-                        if not existing.source_url and work.source_url:
-                            existing.source_url = work.source_url
-                        if not existing.title and work.title:
-                            existing.title = work.title
+                _add_doc(node)
             for val in node.values():
                 if isinstance(val, (dict, list)):
                     _walk(val)
@@ -167,7 +219,10 @@ def extract_works_from_json_payload(
 
 
 def extract_works_from_html(
-    html: str, actress_name: str, base_url: str = "https://netflav.com"
+    html: str,
+    actress_name: str,
+    base_url: str = "https://netflav.com",
+    source_page: int = 1,
 ) -> list[WorkPreviewItem]:
     soup = BeautifulSoup(html or "", "html.parser")
 
@@ -176,7 +231,9 @@ def extract_works_from_html(
     if next_script and next_script.string:
         try:
             data = json.loads(next_script.string)
-            works = extract_works_from_json_payload(data, actress_name, base_url)
+            works = extract_works_from_json_payload(
+                data, actress_name, base_url, source_page=source_page
+            )
             if works:
                 return works
         except json.JSONDecodeError:
@@ -207,6 +264,7 @@ def extract_works_from_html(
                 actress_name=actress_name,
                 cover_url=cover_url,
                 source_url=full_url,
+                source_page=source_page,
             )
     return list(collected.values())
 
@@ -270,6 +328,39 @@ def _with_page_param(url: str, page: int) -> str:
     return urlunparse(parsed._replace(query=urlencode(qs, doseq=True)))
 
 
+def _is_safe_public_url(url: str) -> bool:
+    """Prevent SSRF by ensuring image proxy only fetches public http(s) hosts."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+        return False
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        addr_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr_str)
+        except ValueError:
+            continue
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            return False
+    return True
+
+
 class NetflavService:
     def __init__(
         self,
@@ -296,8 +387,32 @@ class NetflavService:
             },
         )
 
+    async def fetch_image_bytes(self, url: str) -> tuple[bytes, str]:
+        """Fetch cover/preview image via VPS with proper Netflav Referer header."""
+        if not _is_safe_public_url(url):
+            raise ValueError("不允许的图片地址")
+        async with self._create_client() as client:
+            resp = await client.get(
+                url,
+                headers={
+                    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                    "Referer": f"{self.base_url}/",
+                },
+            )
+            resp.raise_for_status()
+            content_type = resp.headers.get("content-type", "image/jpeg").split(";")[0].strip()
+            if not content_type.startswith("image/"):
+                raise ValueError(f"上游返回的不是图片类型: {content_type}")
+            if len(resp.content) > MAX_PROXY_IMAGE_BYTES:
+                raise ValueError("图片体积超过 10MB 限制")
+            return resp.content, content_type
+
     async def search_actress(
-        self, query: str, max_pages: int = 3
+        self,
+        query: str,
+        start_page: int = 1,
+        end_page: int | None = None,
+        max_pages: int | None = None,
     ) -> tuple[str, list[WorkPreviewItem]]:
         raw = query.strip()
         is_url = raw.startswith("http://") or raw.startswith("https://")
@@ -318,9 +433,17 @@ class NetflavService:
                 f"{self.base_url}/search?type=actress&keyword={quote(actress_name)}"
             )
 
+        p_start = max(1, start_page)
+        if end_page is not None:
+            p_end = max(p_start, end_page)
+        elif max_pages is not None:
+            p_end = p_start + max(1, max_pages) - 1
+        else:
+            p_end = p_start
+
         collected: dict[str, WorkPreviewItem] = {}
         async with self._create_client() as client:
-            for page in range(1, max_pages + 1):
+            for page in range(p_start, p_end + 1):
                 page_url = _with_page_param(base_target, page)
                 resp = await client.get(page_url)
                 if _is_challenge_response(resp.status_code, resp.text):
@@ -330,7 +453,10 @@ class NetflavService:
                     )
                 resp.raise_for_status()
                 page_works = extract_works_from_html(
-                    resp.text, actress_name=actress_name, base_url=self.base_url
+                    resp.text,
+                    actress_name=actress_name,
+                    base_url=self.base_url,
+                    source_page=page,
                 )
                 if not page_works:
                     break
@@ -341,7 +467,8 @@ class NetflavService:
                         new_count += 1
                 if new_count == 0:
                     break
-                await asyncio.sleep(0.4)
+                if page < p_end:
+                    await asyncio.sleep(0.4)
 
         return actress_name, list(collected.values())
 

@@ -55,6 +55,7 @@ class WorkPreviewItem(BaseModel):
     cover_url: str = ""
     preview_urls: list[str] = Field(default_factory=list)
     source_url: str = ""
+    source_page: int = 1
     torrents: list[TorrentCandidate] = Field(default_factory=list)
     selected_torrent_index: int | None = None
     already_completed: bool = False
@@ -62,9 +63,24 @@ class WorkPreviewItem(BaseModel):
 
 class ActressSearchRequest(BaseModel):
     query: str = Field(..., min_length=1, description="女优名称或 Netflav 页面链接")
-    max_pages: int = Field(default=3, ge=1, le=20)
+    start_page: int = Field(default=1, ge=1, le=200)
+    end_page: int | None = Field(default=None, ge=1, le=200)
+    max_pages: int | None = Field(default=None, ge=1, le=50)
     uploader: str | None = None
     fetch_torrents: bool = True
+
+    def resolved_page_range(self) -> tuple[int, int]:
+        start = self.start_page
+        if self.end_page is not None:
+            end = max(start, self.end_page)
+        elif self.max_pages is not None:
+            end = start + self.max_pages - 1
+        else:
+            end = start
+        # Guard against accidentally scraping too many pages in a single request
+        if end - start + 1 > 20:
+            end = start + 19
+        return start, end
 
 
 class ActressSearchResponse(BaseModel):

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RackNerd 媒体转存控制台</title>
+  <link rel="icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -117,12 +118,13 @@
         <form id="search-form" class="search-bar">
           <input id="search-query" type="text" placeholder="输入女优名称（如 河北彩花）或直接粘贴 Netflav 女优页 URL..." required />
           <input id="search-uploader" type="text" value="offkab" placeholder="发布者 (默认 offkab)" title="Sukebei 发布者过滤，留空表示全部发布者" />
-          <select id="search-pages" title="最多抓取页数">
-            <option value="1">抓 1 页</option>
-            <option value="3" selected>抓 3 页</option>
-            <option value="5">抓 5 页</option>
-            <option value="10">抓 10 页</option>
-          </select>
+          <div class="page-range" title="对应 Netflav 女优页面上的页码（默认由新到旧），自由指定起始页到结束页（单次最多 20 页）">
+            <span>第</span>
+            <input id="search-page-start" type="number" min="1" max="200" value="1" aria-label="起始页" />
+            <span>-</span>
+            <input id="search-page-end" type="number" min="1" max="200" value="1" aria-label="结束页" />
+            <span>页</span>
+          </div>
           <button type="submit" id="btn-search" class="btn btn-primary">抓取作品并匹配种子</button>
           <button type="button" id="btn-toggle-import" class="btn btn-secondary">手动导入兜底</button>
         </form>
@@ -149,6 +151,12 @@
         <div class="preview-toolbar">
           <div class="filter-group">
             <strong id="preview-summary">共 0 部作品</strong>
+            <select id="preview-sort" class="sort-select" title="作品列表排序">
+              <option value="page" selected>排序：Netflav 默认顺序</option>
+              <option value="date_desc">排序：发行日 新 → 旧</option>
+              <option value="date_asc">排序：发行日 旧 → 新</option>
+              <option value="seeders_desc">排序：做种数 高 → 低</option>
+            </select>
             <label class="checkbox-inline"><input type="checkbox" id="flt-has-torrent" checked /> 仅显示有种子</label>
             <label class="checkbox-inline"><input type="checkbox" id="flt-fits-disk" checked /> 仅显示放得下</label>
             <label class="checkbox-inline"><input type="checkbox" id="flt-hide-done" checked /> 隐藏已完成</label>

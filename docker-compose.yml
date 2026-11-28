@@ -11,6 +11,8 @@ services:
       --rpc-listen-port=6800
       --rpc-secret=$${ARIA2_RPC_SECRET}
       --dir=/data/downloads
+      --listen-port=51413
+      --dht-listen-port=51413
       --file-allocation=none
       --disk-cache=32M
       --max-concurrent-downloads=1
@@ -19,8 +21,11 @@ services:
       --bt-save-metadata=false
       --bt-remove-unselected-file=true
       --enable-dht=true
+      --enable-dht6=false
       --enable-peer-exchange=true
       --bt-max-peers=55
+      --allow-overwrite=true
+      --auto-file-renaming=false
       --log-level=warn"
     env_file:
       - .env
@@ -44,7 +49,9 @@ services:
       - ARIA2_RPC_URL=http://aria2:6800/jsonrpc
       - RCLONE_CONFIG_PATH=/root/.config/rclone/rclone.conf
     ports:
+      # 默认仅监听本机，配合 Nginx / Caddy 反代使用；无域名临时直连可改为 "8080:8080"
       - "127.0.0.1:8080:8080"
     volumes:
       - ./data:/data
-      - ./rclone.conf:/root/.config/rclone/rclone.conf:rw
+      # 挂载目录而非单文件，避免 rclone 自动刷新 OneDrive OAuth token 时原子重命名报 EBUSY
+      - ./rclone:/root/.config/rclone:rw

@@ -12,6 +12,7 @@ venv/
 # Secrets & local runtime data
 .env
 .env.local
+rclone/
 rclone.conf
 config/aria2.conf
 data/

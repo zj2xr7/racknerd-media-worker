@@ -544,9 +544,13 @@ class PipelineWorker:
 
         try:
             rt = await self.db.get_runtime_settings(self.settings)
-            remote_path = task.remote_path or build_remote_path(
+            # Always rebuild remote_path from latest runtime settings so switching
+            # rclone_remote (e.g. onedrive -> sharepoint) takes effect on retry!
+            remote_path = build_remote_path(
                 rt.rclone_remote, rt.rclone_base_path, task.actress_name, task.code
             )
+            if remote_path != task.remote_path:
+                await self.db.update_task(task.id, remote_path=remote_path)
             total_uploaded = await self.rclone.move_directory(
                 task_id=task.id,
                 local_dir=Path(task.local_dir),
@@ -638,9 +642,14 @@ class PipelineWorker:
             and Path(task.local_dir).exists()
             and any(Path(task.local_dir).iterdir())
         ):
+            rt = await self.db.get_runtime_settings(self.settings)
+            new_remote_path = build_remote_path(
+                rt.rclone_remote, rt.rclone_base_path, task.actress_name, task.code
+            )
             updated = await self.db.update_task(
                 task_id,
                 status=TaskStatus.UPLOADING,
+                remote_path=new_remote_path,
                 upload_progress=0.0,
                 upload_speed=0,
                 error_message="",
@@ -648,7 +657,9 @@ class PipelineWorker:
             if updated:
                 await self._start_upload_job(updated)
             await self.db.add_log(
-                "INFO", f"[{task.code}] 检测到本地文件完好，直接重试 rclone 上传", task_id=task_id
+                "INFO",
+                f"[{task.code}] 检测到本地文件完好，直接重试 rclone 上传至 {new_remote_path}",
+                task_id=task_id,
             )
             await self.broadcast_snapshot()
             return updated

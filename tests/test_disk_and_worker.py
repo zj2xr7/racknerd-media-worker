@@ -261,12 +261,21 @@ async def test_failed_upload_retry_skips_redownload(tmp_path: Path) -> None:
         assert failed is not None and failed.status == TaskStatus.FAILED_UPLOAD
         assert Path(failed.local_dir).exists()
 
-        # Retry should resume upload directly without calling aria2 again
+        # Switch runtime remote from onedrive -> sharepoint before retrying
+        from app.models import RuntimeSettingsUpdate
+
+        await db.update_runtime_settings(
+            cfg, RuntimeSettingsUpdate(rclone_remote="sharepoint", rclone_base_path="Vault")
+        )
+
+        # Retry should resume upload directly to the NEW remote without calling aria2 again
         await worker.retry_task(task.id)
         await asyncio.sleep(0.05)
 
         completed = await db.get_task(task.id)
         assert completed is not None and completed.status == TaskStatus.COMPLETED
+        assert completed.remote_path == "sharepoint:Vault/ActressB/ABP-100"
+        assert rclone.calls[-1][2] == "sharepoint:Vault/ActressB/ABP-100"
         assert len(aria2.add_calls) == 1
         assert len(rclone.calls) == 2
         assert not Path(failed.local_dir).exists()

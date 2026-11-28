@@ -202,14 +202,21 @@ class PipelineWorker:
 
         # 1. Monitor active aria2 download(s)
         downloading = await self.db.list_tasks_by_statuses([TaskStatus.DOWNLOADING])
+        transitioned_to_upload = False
         for task in downloading:
-            await self._poll_aria2_download(task, rt)
+            if await self._poll_aria2_download(task, rt):
+                transitioned_to_upload = True
 
         # 2. Ensure any UPLOADING task has an active upload coroutine
         uploading = await self.db.list_tasks_by_statuses([TaskStatus.UPLOADING])
         for task in uploading:
             if task.id not in self._upload_jobs:
                 await self._start_upload_job(task)
+
+        # Give newly started upload a tick to start / detect immediate quota or auth errors
+        # before dispatching the next download
+        if transitioned_to_upload:
+            return
 
         # 3. Dispatch next queued task if queue is running and no download is active
         if self.queue_paused:
@@ -383,14 +390,14 @@ class PipelineWorker:
 
     async def _poll_aria2_download(
         self, task: TaskRecord, rt: RuntimeSettingsModel
-    ) -> None:
+    ) -> bool:
         if not task.aria2_gid:
             await self.db.update_task(
                 task.id,
                 status=TaskStatus.FAILED_DOWNLOAD,
                 error_message="缺少 aria2 GID",
             )
-            return
+            return False
 
         try:
             info = await self.aria2.tell_status(task.aria2_gid)
@@ -398,7 +405,7 @@ class PipelineWorker:
             await self.db.add_log(
                 "WARNING", f"[{task.code}] 查询 aria2 状态失败: {exc}", task_id=task.id
             )
-            return
+            return False
 
         # Handle magnet metadata -> actual torrent GID transition
         followed_by = info.get("followedBy") or []
@@ -406,7 +413,7 @@ class PipelineWorker:
             new_gid = str(followed_by[0])
             await self.aria2.remove_download_result(task.aria2_gid)
             await self.db.update_task(task.id, aria2_gid=new_gid)
-            return
+            return False
 
         aria_status = str(info.get("status", ""))
         total_len = int(info.get("totalLength", 0) or 0)
@@ -444,7 +451,7 @@ class PipelineWorker:
                     error_message=msg,
                 )
                 await self.db.add_log("WARNING", f"[{task.code}] {msg}", task_id=task.id)
-                return
+                return False
 
         if aria_status == "complete":
             await self.aria2.remove_download_result(task.aria2_gid)
@@ -466,7 +473,7 @@ class PipelineWorker:
             )
             if updated:
                 await self._start_upload_job(updated)
-            return
+            return True
 
         if aria_status in {"error", "removed"}:
             err_msg = info.get("errorMessage") or f"aria2 任务异常结束 ({aria_status})"
@@ -483,7 +490,7 @@ class PipelineWorker:
             await self.db.add_log(
                 "ERROR", f"[{task.code}] 下载失败并已清理临时文件: {err_msg}", task_id=task.id
             )
-            return
+            return False
 
         # Stall timeout detection
         idle_seconds = time.monotonic() - self._last_progress_ts[task.id]
@@ -500,7 +507,7 @@ class PipelineWorker:
                 error_message=msg,
             )
             await self.db.add_log("WARNING", f"[{task.code}] {msg}", task_id=task.id)
-            return
+            return False
 
         await self.db.update_task(
             task.id,
@@ -510,6 +517,7 @@ class PipelineWorker:
             seeders=seeders,
             expected_size_bytes=total_len or task.expected_size_bytes,
         )
+        return False
 
     async def _start_upload_job(self, task: TaskRecord) -> None:
         if task.id in self._upload_jobs:

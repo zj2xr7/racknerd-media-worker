@@ -175,12 +175,15 @@ async def test_20_94gb_disk_budget_and_serial_release(
         aria2.statuses[t2.aria2_gid]["completedLength"] = str(10 * GB)
         aria2.statuses[t2.aria2_gid]["totalLength"] = str(10 * GB)
 
-        # Tick 3: Task 2 moves to UPLOADING; Task 3 checks disk and enters WAITING_DISK
+        # Tick 3: Task 2 moves to UPLOADING (defers next dispatch by one tick)
         await worker.step_once()
         await asyncio.wait_for(rclone.started_event.wait(), timeout=2.0)
         t2_up = await db.get_task(tasks[1].id)
-        t3_wait = await db.get_task(tasks[2].id)
         assert t2_up is not None and t2_up.status == TaskStatus.UPLOADING
+
+        # Tick 4: While Task 2 uploads, Task 3 checks disk and enters WAITING_DISK
+        await worker.step_once()
+        t3_wait = await db.get_task(tasks[2].id)
         assert t3_wait is not None and t3_wait.status == TaskStatus.WAITING_DISK
         assert len(aria2.add_calls) == 1  # Task 3 MUST NOT start yet!
 

@@ -1,0 +1,50 @@
+services:
+  aria2:
+    image: alpine:3.20
+    container_name: media-aria2
+    restart: unless-stopped
+    command: >
+      sh -c "apk add --no-cache aria2 &&
+      exec aria2c
+      --enable-rpc=true
+      --rpc-listen-all=true
+      --rpc-listen-port=6800
+      --rpc-secret=$${ARIA2_RPC_SECRET}
+      --dir=/data/downloads
+      --file-allocation=none
+      --disk-cache=32M
+      --max-concurrent-downloads=1
+      --seed-time=0
+      --seed-ratio=0.0
+      --bt-save-metadata=false
+      --bt-remove-unselected-file=true
+      --enable-dht=true
+      --enable-peer-exchange=true
+      --bt-max-peers=55
+      --log-level=warn"
+    env_file:
+      - .env
+    ports:
+      - "51413:51413/tcp"
+      - "51413:51413/udp"
+    volumes:
+      - ./data/downloads:/data/downloads
+
+  worker:
+    build: .
+    container_name: media-worker
+    restart: unless-stopped
+    depends_on:
+      - aria2
+    env_file:
+      - .env
+    environment:
+      - DATABASE_PATH=/data/worker.db
+      - DOWNLOAD_DIR=/data/downloads
+      - ARIA2_RPC_URL=http://aria2:6800/jsonrpc
+      - RCLONE_CONFIG_PATH=/root/.config/rclone/rclone.conf
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/data
+      - ./rclone.conf:/root/.config/rclone/rclone.conf:rw

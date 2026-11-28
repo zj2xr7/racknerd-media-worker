@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RackNerd 媒体转存控制台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Login Overlay -->
+  <div id="login-overlay" class="overlay hidden">
+    <div class="login-card">
+      <div class="brand-badge">RackNerd Worker</div>
+      <h1>媒体转存控制台</h1>
+      <p class="muted">aria2 下载 · rclone 实时上传 OneDrive · 自动释放本地空间</p>
+      <form id="login-form">
+        <label for="login-password">管理员密码</label>
+        <input id="login-password" type="password" placeholder="请输入 .env 中的 ADMIN_PASSWORD" required autocomplete="current-password" />
+        <button type="submit" class="btn btn-primary full-width">登录控制台</button>
+        <div id="login-error" class="error-text hidden"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-title">
+        <span class="dot-live" id="sse-dot" title="实时连接状态"></span>
+        <div>
+          <h1>RackNerd 媒体转存控制台</h1>
+          <span class="muted small">Netflav 作品预览 · Sukebei (offkab) · aria2 → OneDrive</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-toggle-queue" class="btn btn-secondary">暂停队列</button>
+        <button id="btn-cleanup" class="btn btn-secondary" title="清理无任务归属的残留文件与空目录">清理残留</button>
+        <button id="btn-logout" class="btn btn-ghost">退出</button>
+      </div>
+    </header>
+
+    <!-- Live Telemetry Strip -->
+    <section class="telemetry-grid">
+      <div class="metric-card">
+        <div class="metric-header">
+          <span>VPS 剩余磁盘空间</span>
+          <strong id="disk-free-text">-- GB</strong>
+        </div>
+        <div class="progress-track">
+          <div id="disk-bar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="metric-sub">
+          <span id="disk-detail">可用上限 -- GB（安全余量 -- GB）</span>
+          <span id="disk-local-used">下载目录占用 --</span>
+        </div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-header">
+          <span>实时传输速率</span>
+          <span id="queue-badge" class="badge badge-ok">运行中</span>
+        </div>
+        <div class="speed-row">
+          <div>
+            <span class="muted small">aria2 下载</span>
+            <strong id="speed-dl" class="mono accent-blue">0 B/s</strong>
+          </div>
+          <div>
+            <span class="muted small">rclone 上传</span>
+            <strong id="speed-ul" class="mono accent-green">0 B/s</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-header">
+          <span>RackNerd 带宽利用统计</span>
+          <span class="muted small">下载 + 上传</span>
+        </div>
+        <div class="speed-row">
+          <div>
+            <span class="muted small">今日累计</span>
+            <strong id="bw-today" class="mono">0 B</strong>
+          </div>
+          <div>
+            <span class="muted small">本月累计</span>
+            <strong id="bw-month" class="mono accent-purple">0 B</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-header">
+          <span>任务概览</span>
+          <span class="muted small" id="sse-status-text">SSE 连接中...</span>
+        </div>
+        <div class="counts-row">
+          <div><span class="muted small">进行中</span><strong id="cnt-active">0</strong></div>
+          <div><span class="muted small">排队中</span><strong id="cnt-pending">0</strong></div>
+          <div><span class="muted small">已完成</span><strong id="cnt-done" class="accent-green">0</strong></div>
+          <div><span class="muted small">异常</span><strong id="cnt-failed" class="accent-red">0</strong></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="search">1. 女优检索 & 预览确认</button>
+      <button class="tab" data-tab="queue">2. 下载上传队列 & 历史</button>
+      <button class="tab" data-tab="settings">3. 系统设置 & 日志</button>
+    </nav>
+
+    <!-- Tab 1: Search & Preview -->
+    <main id="tab-search" class="tab-panel active">
+      <section class="panel">
+        <form id="search-form" class="search-bar">
+          <input id="search-query" type="text" placeholder="输入女优名称（如 河北彩花）或直接粘贴 Netflav 女优页 URL..." required />
+          <input id="search-uploader" type="text" value="offkab" placeholder="发布者 (默认 offkab)" title="Sukebei 发布者过滤，留空表示全部发布者" />
+          <select id="search-pages" title="最多抓取页数">
+            <option value="1">抓 1 页</option>
+            <option value="3" selected>抓 3 页</option>
+            <option value="5">抓 5 页</option>
+            <option value="10">抓 10 页</option>
+          </select>
+          <button type="submit" id="btn-search" class="btn btn-primary">抓取作品并匹配种子</button>
+          <button type="button" id="btn-toggle-import" class="btn btn-secondary">手动导入兜底</button>
+        </form>
+
+        <div id="search-alert" class="alert hidden"></div>
+
+        <!-- Import Fallback Drawer -->
+        <div id="import-drawer" class="import-drawer hidden">
+          <h3>导入兜底模式（应对 Netflav 机房 IP 校验 / 批量指定番号）</h3>
+          <p class="muted small">可粘贴浏览器中保存的 Netflav 页面源码 HTML、<code>__NEXT_DATA__</code> JSON，或每行一个番号的纯文本列表。</p>
+          <div class="import-grid">
+            <input id="import-actress" type="text" placeholder="女优名称（用于 OneDrive 分类目录名）" />
+            <input id="import-uploader" type="text" value="offkab" placeholder="发布者 (默认 offkab)" />
+          </div>
+          <textarea id="import-content" rows="5" placeholder="例如：&#10;SSIS-001&#10;SSIS-002&#10;或者直接粘贴 Netflav 女优页面 HTML / JSON"></textarea>
+          <div class="row-end">
+            <button type="button" id="btn-run-import" class="btn btn-primary">解析并匹配 offkab 种子</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Preview Results -->
+      <section id="preview-section" class="panel hidden">
+        <div class="preview-toolbar">
+          <div class="filter-group">
+            <strong id="preview-summary">共 0 部作品</strong>
+            <label class="checkbox-inline"><input type="checkbox" id="flt-has-torrent" checked /> 仅显示有种子</label>
+            <label class="checkbox-inline"><input type="checkbox" id="flt-fits-disk" checked /> 仅显示放得下</label>
+            <label class="checkbox-inline"><input type="checkbox" id="flt-hide-done" checked /> 隐藏已完成</label>
+          </div>
+          <div class="action-group">
+            <button type="button" id="btn-select-valid" class="btn btn-secondary btn-sm">全选可下载项</button>
+            <button type="button" id="btn-deselect-all" class="btn btn-ghost btn-sm">清空勾选</button>
+            <button type="button" id="btn-enqueue" class="btn btn-primary">加入下载队列 (<span id="selected-count">0</span>)</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 36px"><input type="checkbox" id="chk-all-visible" /></th>
+                <th style="width: 92px">封面</th>
+                <th>番号 / 作品信息</th>
+                <th>Sukebei 候选种子（可切换版本）</th>
+                <th style="width: 110px">体积 / 做种</th>
+                <th style="width: 88px">操作</th>
+              </tr>
+            </thead>
+            <tbody id="preview-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- Tab 2: Queue & History -->
+    <main id="tab-queue" class="tab-panel">
+      <section class="panel">
+        <div class="preview-toolbar">
+          <div class="filter-group" id="task-filter-pills">
+            <button class="pill active" data-filter="all">全部</button>
+            <button class="pill" data-filter="active">进行中</button>
+            <button class="pill" data-filter="pending">排队 / 等待空间</button>
+            <button class="pill" data-filter="completed">已完成</button>
+            <button class="pill" data-filter="failed">失败 / 跳过 / 取消</button>
+          </div>
+        </div>
+        <div id="tasks-list" class="tasks-list">
+          <div class="empty-state">暂无任务，请先在“女优检索”中勾选作品入队。</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Tab 3: Settings & Logs -->
+    <main id="tab-settings" class="tab-panel">
+      <div class="two-col">
+        <section class="panel">
+          <h2>运行参数设置</h2>
+          <form id="settings-form" class="form-grid">
+            <label>
+              rclone Remote 名称
+              <input id="set-remote" type="text" required />
+            </label>
+            <label>
+              OneDrive 根目录路径
+              <input id="set-base-path" type="text" required />
+            </label>
+            <label>
+              磁盘安全余量 (GB)
+              <input id="set-min-free" type="number" step="0.5" min="0.5" max="100" required />
+            </label>
+            <label>
+              单种子最大体积限制 (GB)
+              <input id="set-max-size" type="number" step="0.5" min="0.5" max="500" required />
+            </label>
+            <label>
+              无速度死种超时 (分钟)
+              <input id="set-stall" type="number" min="2" max="240" required />
+            </label>
+            <label>
+              默认 Sukebei 发布者
+              <input id="set-uploader" type="text" />
+            </label>
+            <label class="checkbox-inline full-span">
+              <input id="set-prefer-sub" type="checkbox" /> 优先选择含中文字幕标识（-C / 中字）的种子
+            </label>
+            <div class="full-span row-between">
+              <button type="button" id="btn-health-check" class="btn btn-secondary">检测 aria2 与 OneDrive 连通性</button>
+              <button type="submit" class="btn btn-primary">保存配置</button>
+            </div>
+          </form>
+          <div id="health-result" class="health-box hidden"></div>
+        </section>
+
+        <section class="panel">
+          <h2>实时后台日志</h2>
+          <div id="logs-container" class="logs-box"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

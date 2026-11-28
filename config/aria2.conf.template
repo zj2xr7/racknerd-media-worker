@@ -1,0 +1,40 @@
+# aria2c configuration tuned for low-disk (~20.94 GB) & low-RAM RackNerd VPS
+
+# RPC Settings
+enable-rpc=true
+rpc-listen-all=false
+rpc-listen-port=6800
+rpc-secret=__ARIA2_RPC_SECRET__
+rpc-allow-origin-all=false
+
+# Download Directory & Low-Disk Safety
+dir=/var/lib/media-worker/downloads
+file-allocation=none
+disk-cache=32M
+continue=true
+max-concurrent-downloads=1
+max-connection-per-server=8
+split=8
+min-split-size=10M
+
+# BitTorrent Settings (Zero Seeding to Release Disk Immediately for rclone)
+listen-port=51413
+dht-listen-port=51413
+enable-dht=true
+enable-dht6=false
+enable-peer-exchange=true
+bt-enable-lpd=false
+bt-max-peers=55
+bt-request-peer-speed-limit=10M
+bt-remove-unselected-file=true
+bt-save-metadata=false
+follow-torrent=true
+seed-time=0
+seed-ratio=0.0
+allow-overwrite=true
+auto-file-renaming=false
+
+# Logging (kept minimal to preserve disk space)
+log-level=warn
+console-log-level=warn
+summary-interval=0

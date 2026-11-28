@@ -1,0 +1,16 @@
+[Unit]
+Description=RackNerd Media Worker Web & Pipeline Service
+After=network-online.target aria2.service
+Requires=aria2.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/racknerd-media-worker
+EnvironmentFile=/opt/racknerd-media-worker/.env
+ExecStart=/opt/racknerd-media-worker/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

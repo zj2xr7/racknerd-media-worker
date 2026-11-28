@@ -1,0 +1,15 @@
+[Unit]
+Description=aria2c BitTorrent Daemon for RackNerd Media Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/aria2c --conf-path=/opt/racknerd-media-worker/config/aria2.conf
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets & local runtime data
+.env
+.env.local
+rclone.conf
+config/aria2.conf
+data/
+downloads/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.aria2
+*.torrent
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

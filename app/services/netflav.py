@@ -134,47 +134,82 @@ def _extract_doc_to_work(
     )
 
 
-def _find_primary_docs_list(payload: Any) -> list[dict[str, Any]] | None:
+def _find_primary_docs_section(
+    payload: Any,
+) -> tuple[list[dict[str, Any]] | None, int | None, int | None]:
     """
     Locate the primary paginated `docs` list in Netflav __NEXT_DATA__ so we preserve
     exact Netflav page ordering (newest -> oldest) without mixing in sidebar/recommended items.
+    Returns (docs, total_works, total_pages).
     """
     if not isinstance(payload, dict):
-        return None
+        return None, None, None
 
-    page_props = payload.get("props", {}).get("pageProps") if isinstance(payload.get("props"), dict) else None
+    page_props = (
+        payload.get("props", {}).get("pageProps")
+        if isinstance(payload.get("props"), dict)
+        else None
+    )
     search_roots = [page_props, payload]
+
+    def _to_int(val: Any) -> int | None:
+        try:
+            n = int(val)
+            return n if n > 0 else None
+        except (TypeError, ValueError):
+            return None
 
     for root in search_roots:
         if not isinstance(root, dict):
             continue
-        # Direct common paths on Netflav Next.js pages
-        candidates: list[Any] = []
+        containers: list[dict[str, Any]] = []
         for key in ("result", "videos", "data"):
             node = root.get(key)
             if isinstance(node, dict) and isinstance(node.get("docs"), list):
-                candidates.append(node["docs"])
+                containers.append(node)
         init_state = root.get("initialState")
         if isinstance(init_state, dict):
-            for section in ("actress", "search", "video", "censored", "uncensored", "chinese"):
-                sec = init_state.get(section)
+            priority_keys = (
+                "all",
+                "actress",
+                "search",
+                "censored",
+                "uncensored",
+                "chinese",
+                "video",
+                "videos",
+            )
+            seen_keys: set[str] = set()
+            for key in priority_keys:
+                sec = init_state.get(key)
+                seen_keys.add(key)
                 if isinstance(sec, dict) and isinstance(sec.get("docs"), list):
-                    candidates.append(sec["docs"])
+                    containers.append(sec)
+            for key, sec in init_state.items():
+                if key not in seen_keys and isinstance(sec, dict) and isinstance(sec.get("docs"), list):
+                    containers.append(sec)
 
-        for lst in candidates:
-            docs = [d for d in lst if isinstance(d, dict) and ("code" in d or "videoId" in d)]
+        for container in containers:
+            raw_list = container.get("docs") or []
+            docs = [
+                d
+                for d in raw_list
+                if isinstance(d, dict) and ("code" in d or "videoId" in d)
+            ]
             if docs:
-                return docs
-    return None
+                total = _to_int(container.get("total") or container.get("totalDocs"))
+                pages = _to_int(container.get("pages") or container.get("totalPages"))
+                return docs, total, pages
+    return None, None, None
 
 
-def extract_works_from_json_payload(
+def extract_works_with_meta_from_json(
     payload: Any,
     actress_name: str,
     base_url: str = "https://netflav.com",
     source_page: int = 1,
-) -> list[WorkPreviewItem]:
-    """Discover video work records inside __NEXT_DATA__ or Netflav JSON API responses."""
+) -> tuple[list[WorkPreviewItem], int | None, int | None]:
+    """Discover video work records and pagination metadata from __NEXT_DATA__ or JSON."""
     collected: dict[str, WorkPreviewItem] = {}
 
     def _add_doc(node: dict[str, Any]) -> None:
@@ -196,11 +231,11 @@ def extract_works_from_json_payload(
                 if not existing.title and work.title:
                     existing.title = work.title
 
-    primary_docs = _find_primary_docs_list(payload)
+    primary_docs, total_works, total_pages = _find_primary_docs_section(payload)
     if primary_docs:
         for doc in primary_docs:
             _add_doc(doc)
-        return list(collected.values())
+        return list(collected.values()), total_works, total_pages
 
     def _walk(node: Any) -> None:
         if isinstance(node, dict):
@@ -215,15 +250,27 @@ def extract_works_from_json_payload(
                     _walk(item)
 
     _walk(payload)
-    return list(collected.values())
+    return list(collected.values()), None, None
 
 
-def extract_works_from_html(
-    html: str,
+def extract_works_from_json_payload(
+    payload: Any,
     actress_name: str,
     base_url: str = "https://netflav.com",
     source_page: int = 1,
 ) -> list[WorkPreviewItem]:
+    works, _, _ = extract_works_with_meta_from_json(
+        payload, actress_name, base_url=base_url, source_page=source_page
+    )
+    return works
+
+
+def extract_works_with_meta_from_html(
+    html: str,
+    actress_name: str,
+    base_url: str = "https://netflav.com",
+    source_page: int = 1,
+) -> tuple[list[WorkPreviewItem], int | None, int | None]:
     soup = BeautifulSoup(html or "", "html.parser")
 
     # 1. Preferred: Next.js __NEXT_DATA__ embedded JSON
@@ -231,11 +278,11 @@ def extract_works_from_html(
     if next_script and next_script.string:
         try:
             data = json.loads(next_script.string)
-            works = extract_works_from_json_payload(
+            works, total_works, total_pages = extract_works_with_meta_from_json(
                 data, actress_name, base_url, source_page=source_page
             )
             if works:
-                return works
+                return works, total_works, total_pages
         except json.JSONDecodeError:
             pass
 
@@ -266,7 +313,19 @@ def extract_works_from_html(
                 source_url=full_url,
                 source_page=source_page,
             )
-    return list(collected.values())
+    return list(collected.values()), None, None
+
+
+def extract_works_from_html(
+    html: str,
+    actress_name: str,
+    base_url: str = "https://netflav.com",
+    source_page: int = 1,
+) -> list[WorkPreviewItem]:
+    works, _, _ = extract_works_with_meta_from_html(
+        html, actress_name, base_url=base_url, source_page=source_page
+    )
+    return works
 
 
 def parse_imported_content(
@@ -407,29 +466,77 @@ class NetflavService:
                 raise ValueError("图片体积超过 10MB 限制")
             return resp.content, content_type
 
+    async def _scrape_pages(
+        self,
+        client: httpx.AsyncClient,
+        base_target: str,
+        actress_name: str,
+        p_start: int,
+        p_end: int,
+    ) -> tuple[list[WorkPreviewItem], int | None, int | None]:
+        collected: dict[str, WorkPreviewItem] = {}
+        total_works: int | None = None
+        total_pages: int | None = None
+
+        for page in range(p_start, p_end + 1):
+            page_url = _with_page_param(base_target, page)
+            resp = await client.get(page_url)
+            if _is_challenge_response(resp.status_code, resp.text):
+                raise SourceBlockedError(
+                    "Netflav 对当前服务器 IP 返回了访问校验页（如 Cloudflare）。"
+                    "请在本页切换到“导入兜底模式”，粘贴浏览器保存的页面 HTML/JSON 或番号列表。"
+                )
+            resp.raise_for_status()
+            page_works, p_total, p_pages = extract_works_with_meta_from_html(
+                resp.text,
+                actress_name=actress_name,
+                base_url=self.base_url,
+                source_page=page,
+            )
+            if p_total is not None and total_works is None:
+                total_works = p_total
+            if p_pages is not None and total_pages is None:
+                total_pages = p_pages
+            if not page_works:
+                break
+            new_count = 0
+            for work in page_works:
+                if work.code not in collected:
+                    collected[work.code] = work
+                    new_count += 1
+            if new_count == 0:
+                break
+            if page < p_end:
+                await asyncio.sleep(0.4)
+
+        return list(collected.values()), total_works, total_pages
+
     async def search_actress(
         self,
         query: str,
         start_page: int = 1,
         end_page: int | None = None,
         max_pages: int | None = None,
-    ) -> tuple[str, list[WorkPreviewItem]]:
+    ) -> tuple[str, list[WorkPreviewItem], dict[str, Any]]:
         raw = query.strip()
         is_url = raw.startswith("http://") or raw.startswith("https://")
         if is_url:
             parsed = urlparse(raw)
             qs = parse_qs(parsed.query)
             actress_name = (
-                qs.get("keyword", [""])[0]
+                qs.get("actress", [""])[0]
+                or qs.get("keyword", [""])[0]
                 or qs.get("name", [""])[0]
-                or qs.get("actress", [""])[0]
                 or Path(parsed.path).name
                 or "Actress"
             )
-            base_target = raw
+            primary_target = raw
+            fallback_target = None
         else:
             actress_name = raw
-            base_target = (
+            # Matches Netflav's actual actress page (/all?actress=<name>&page=1, sorted newest -> oldest)
+            primary_target = f"{self.base_url}/all?actress={quote(actress_name)}"
+            fallback_target = (
                 f"{self.base_url}/search?type=actress&keyword={quote(actress_name)}"
             )
 
@@ -441,36 +548,25 @@ class NetflavService:
         else:
             p_end = p_start
 
-        collected: dict[str, WorkPreviewItem] = {}
+        meta: dict[str, Any] = {
+            "used_fallback_search": False,
+            "total_works": None,
+            "total_pages": None,
+        }
         async with self._create_client() as client:
-            for page in range(p_start, p_end + 1):
-                page_url = _with_page_param(base_target, page)
-                resp = await client.get(page_url)
-                if _is_challenge_response(resp.status_code, resp.text):
-                    raise SourceBlockedError(
-                        "Netflav 对当前服务器 IP 返回了访问校验页（如 Cloudflare）。"
-                        "请在本页切换到“导入兜底模式”，粘贴浏览器保存的页面 HTML/JSON 或番号列表。"
-                    )
-                resp.raise_for_status()
-                page_works = extract_works_from_html(
-                    resp.text,
-                    actress_name=actress_name,
-                    base_url=self.base_url,
-                    source_page=page,
+            works, total_works, total_pages = await self._scrape_pages(
+                client, primary_target, actress_name, p_start, p_end
+            )
+            if not works and fallback_target:
+                works, total_works, total_pages = await self._scrape_pages(
+                    client, fallback_target, actress_name, p_start, p_end
                 )
-                if not page_works:
-                    break
-                new_count = 0
-                for work in page_works:
-                    if work.code not in collected:
-                        collected[work.code] = work
-                        new_count += 1
-                if new_count == 0:
-                    break
-                if page < p_end:
-                    await asyncio.sleep(0.4)
+                if works:
+                    meta["used_fallback_search"] = True
 
-        return actress_name, list(collected.values())
+        meta["total_works"] = total_works
+        meta["total_pages"] = total_pages
+        return actress_name, works, meta
 
     async def fetch_detail_previews(self, source_url: str) -> tuple[str, list[str]]:
         if not source_url or not source_url.startswith("http"):

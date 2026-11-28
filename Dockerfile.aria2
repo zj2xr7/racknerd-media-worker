@@ -1,5 +1,0 @@
-FROM alpine:3.20
-
-RUN apk add --no-cache aria2 ca-certificates
-
-ENTRYPOINT ["/usr/bin/aria2c"]

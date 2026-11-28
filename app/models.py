@@ -90,6 +90,8 @@ class ActressSearchResponse(BaseModel):
     warning: str = ""
     works: list[WorkPreviewItem] = Field(default_factory=list)
     usable_disk_bytes: int = 0
+    total_works: int | None = None
+    total_pages: int | None = None
 
 
 class ImportWorksRequest(BaseModel):

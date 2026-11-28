@@ -78,7 +78,7 @@ async def search_actress(
 
     start_page, end_page = payload.resolved_page_range()
     try:
-        actress_name, works = await netflav.search_actress(
+        actress_name, works, meta = await netflav.search_actress(
             payload.query, start_page=start_page, end_page=end_page
         )
     except SourceBlockedError as exc:
@@ -107,7 +107,9 @@ async def search_actress(
     )
     warning = ""
     if not enriched:
-        warning = "未在 Netflav 解析到作品列表，请尝试粘贴完整女优页 URL 或使用“手动导入”模式。"
+        warning = "未在 Netflav 解析到作品列表，请尝试粘贴完整女优页 URL（如 netflav.com/all?actress=...）或使用“手动导入”模式。"
+    elif meta.get("used_fallback_search"):
+        warning = "未精确匹配到 Netflav 女优专页（/all?actress=...），已自动回退到搜索接口（排序可能与女优专页不同）。如需严格按女优页由新到旧抓取，请直接输入 Netflav 上的完整日文女优名或粘贴女优页 URL。"
     return ActressSearchResponse(
         actress_name=actress_name,
         source_mode="netflav",
@@ -115,6 +117,8 @@ async def search_actress(
         warning=warning,
         works=enriched,
         usable_disk_bytes=usable_max,
+        total_works=meta.get("total_works"),
+        total_pages=meta.get("total_pages"),
     )
 
 

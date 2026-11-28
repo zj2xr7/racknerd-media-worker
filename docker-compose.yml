@@ -1,41 +1,30 @@
 services:
   aria2:
-    build:
-      context: .
-      dockerfile: Dockerfile.aria2
+    # 使用 P3TERX/Aria2-Pro-Docker：内置自动更新 BT Tracker、持久化 dht.dat 与优化版 aria2c
+    # 注意：不要开启其内置 rclone 上传脚本，由下方 media-worker 统一负责预览图、rclone move 与磁盘预算
+    image: p3terx/aria2-pro
     container_name: media-aria2
     restart: unless-stopped
-    entrypoint: ["sh", "-c"]
-    command:
-      - >
-        exec aria2c
-        --enable-rpc=true
-        --rpc-listen-all=true
-        --rpc-listen-port=6800
-        --rpc-secret="$${ARIA2_RPC_SECRET}"
-        --dir=/data/downloads
-        --listen-port=51413
-        --dht-listen-port=51413
-        --file-allocation=none
-        --disk-cache=32M
-        --max-concurrent-downloads=1
-        --seed-time=0
-        --seed-ratio=0.0
-        --bt-save-metadata=false
-        --bt-remove-unselected-file=true
-        --enable-dht=true
-        --enable-dht6=false
-        --enable-peer-exchange=true
-        --bt-max-peers=55
-        --allow-overwrite=true
-        --auto-file-renaming=false
-        --log-level=warn
-    env_file:
-      - .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+    environment:
+      - PUID=0
+      - PGID=0
+      - UMASK_SET=022
+      - RPC_SECRET=${ARIA2_RPC_SECRET}
+      - RPC_PORT=6800
+      - LISTEN_PORT=51413
+      - DISK_CACHE=32M
+      - IPV6_MODE=false
+      - UPDATE_TRACKERS=true
+      - TZ=Asia/Shanghai
     ports:
       - "51413:51413/tcp"
       - "51413:51413/udp"
     volumes:
+      - ./data/aria2-config:/config
       - ./data/downloads:/data/downloads
 
   worker:
@@ -44,6 +33,11 @@ services:
     restart: unless-stopped
     depends_on:
       - aria2
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
     env_file:
       - .env
     environment:

@@ -3,6 +3,8 @@ const state = {
   sse: null,
   previewActress: "",
   previewWorks: [],
+  previewTotalWorks: null,
+  previewTotalPages: null,
   selectedCodes: new Set(),
   tasks: [],
   logs: [],
@@ -210,7 +212,13 @@ function renderPreviewTable() {
   section.classList.remove("hidden");
 
   const filtered = getFilteredPreviewWorks();
-  $("preview-summary").textContent = `${state.previewActress}：共 ${state.previewWorks.length} 部，当前显示 ${filtered.length} 部`;
+  const totalInfo =
+    state.previewTotalWorks && state.previewTotalPages
+      ? `（Netflav 共 ${state.previewTotalWorks} 部 / ${state.previewTotalPages} 页）`
+      : state.previewTotalWorks
+      ? `（Netflav 共 ${state.previewTotalWorks} 部）`
+      : "";
+  $("preview-summary").textContent = `${state.previewActress}：本次抓到 ${state.previewWorks.length} 部${totalInfo}，当前显示 ${filtered.length} 部`;
   $("selected-count").textContent = state.selectedCodes.size;
 
   const tbody = $("preview-tbody");
@@ -401,6 +409,8 @@ function handleSearchResult(res) {
 
   state.previewActress = res.actress_name;
   state.previewWorks = res.works || [];
+  state.previewTotalWorks = res.total_works ?? null;
+  state.previewTotalPages = res.total_pages ?? null;
   state.selectedCodes = new Set();
 
   // Auto-select valid downloadable items

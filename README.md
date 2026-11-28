@@ -134,7 +134,7 @@ curl -fsSL https://get.docker.com | sh
 # 克隆项目并创建挂载目录
 sudo git clone https://github.com/zj2xr7/racknerd-media-worker.git /opt/racknerd-media-worker
 cd /opt/racknerd-media-worker
-mkdir -p data/downloads rclone
+mkdir -p data/downloads data/aria2-config rclone
 ```
 
 #### 2. 配置环境变量 `.env`

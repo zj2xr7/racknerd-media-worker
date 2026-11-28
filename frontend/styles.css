@@ -614,6 +614,7 @@ input:focus, select:focus, textarea:focus {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
+  align-items: start;
 }
 
 @media (max-width: 960px) {
@@ -669,12 +670,13 @@ input:focus, select:focus, textarea:focus {
 }
 
 .health-box {
-  margin-top: 14px;
-  padding: 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
   border-radius: 8px;
   background: #0c1322;
   border: 1px solid var(--border);
   font-size: 12px;
+  line-height: 1.6;
 }
 
 .logs-box {
@@ -682,7 +684,7 @@ input:focus, select:focus, textarea:focus {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px;
-  height: 430px;
+  height: 340px;
   overflow-y: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;

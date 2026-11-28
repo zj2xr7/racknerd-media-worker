@@ -22,6 +22,22 @@ from app.services.netflav import NetflavService
 from app.services.rclone import RcloneProgress, RcloneUploader, build_remote_path
 
 
+FATAL_UPLOAD_ERROR_MARKERS = (
+    "quotalimitreached",
+    "quota limit reached",
+    "insufficient storage",
+    "invalid_grant",
+    "token expired",
+    "unauthenticated",
+    "accessdenied",
+)
+
+
+def _is_fatal_upload_error(error_text: str) -> bool:
+    lower = (error_text or "").lower()
+    return any(marker in lower for marker in FATAL_UPLOAD_ERROR_MARKERS)
+
+
 class PipelineWorker:
     """
     Space-aware background scheduler coordinating:
@@ -551,14 +567,25 @@ class PipelineWorker:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            err_text = str(exc)
+            fatal = _is_fatal_upload_error(err_text)
+            if fatal:
+                self.queue_paused = True
+                hint = (
+                    "检测到 OneDrive 空间已满或授权失效，已自动暂停队列以防占满 VPS 磁盘。"
+                    "请清理 OneDrive（含两级回收站）/ 扩容或切换 Drive 后，点击“续传 OneDrive”并恢复队列。"
+                )
+                msg = f"{hint} 原始错误: {err_text}"
+            else:
+                msg = f"rclone 上传失败（本地文件已保留，可重试上传）: {err_text}"
             await self.db.update_task(
                 task.id,
                 status=TaskStatus.FAILED_UPLOAD,
                 upload_speed=0,
-                error_message=f"rclone 上传失败（本地文件已保留，可重试上传）: {exc}",
+                error_message=msg,
             )
             await self.db.add_log(
-                "ERROR", f"[{task.code}] rclone 上传失败: {exc}", task_id=task.id
+                "ERROR", f"[{task.code}] rclone 上传失败: {msg}", task_id=task.id
             )
         finally:
             self._upload_jobs.pop(task.id, None)

@@ -270,3 +270,71 @@ async def test_failed_upload_retry_skips_redownload(tmp_path: Path) -> None:
     finally:
         await worker.stop()
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_quota_limit_upload_error_auto_pauses_queue(tmp_path: Path) -> None:
+    cfg = Settings(
+        database_path=tmp_path / "quota.db",
+        download_dir=tmp_path / "downloads",
+        enable_background_worker=False,
+    )
+    cfg.ensure_directories()
+    db = Database(cfg.database_path)
+    await db.connect()
+
+    class QuotaFullRclone(FakeRclone):
+        async def move_directory(self, task_id, local_dir, remote_path, on_progress=None):
+            raise RcloneError("failed to make directory: quotaLimitReached: Quota limit reached")
+
+    aria2 = FakeAria2()
+    worker = PipelineWorker(
+        settings=cfg,
+        db=db,
+        disk=DiskGuard(cfg.download_dir),
+        netflav=FakeNetflav(),  # type: ignore[arg-type]
+        aria2=aria2,  # type: ignore[arg-type]
+        rclone=QuotaFullRclone(),  # type: ignore[arg-type]
+    )
+
+    try:
+        created = await db.create_tasks(
+            [
+                EnqueueTaskItem(
+                    actress_name="ActressC",
+                    code="MIDA-669",
+                    torrent_title="MIDA-669",
+                    magnet_uri="magnet:?xt=urn:btih:aaaa",
+                    expected_size_bytes=int(5 * GB),
+                ),
+                EnqueueTaskItem(
+                    actress_name="ActressC",
+                    code="MIDA-633",
+                    torrent_title="MIDA-633",
+                    magnet_uri="magnet:?xt=urn:btih:bbbb",
+                    expected_size_bytes=int(5 * GB),
+                ),
+            ]
+        )
+        await worker.step_once()  # Dispatches MIDA-669
+        t1 = await db.get_task(created[0].id)
+        assert t1 is not None
+        (Path(t1.local_dir) / "video.mp4").write_bytes(b"data")
+        aria2.statuses[t1.aria2_gid]["status"] = "complete"
+
+        await worker.step_once()  # Starts upload -> hits quotaLimitReached
+        await asyncio.sleep(0.05)
+
+        assert worker.queue_paused is True
+        t1_failed = await db.get_task(created[0].id)
+        assert t1_failed is not None and t1_failed.status == TaskStatus.FAILED_UPLOAD
+        assert Path(t1_failed.local_dir).exists()
+
+        # Subsequent tick must NOT start MIDA-633 while queue is auto-paused
+        await worker.step_once()
+        t2 = await db.get_task(created[1].id)
+        assert t2 is not None and t2.status == TaskStatus.PENDING
+        assert len(aria2.add_calls) == 1
+    finally:
+        await worker.stop()
+        await db.close()
